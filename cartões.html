@@ -665,4 +665,568 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--purple);outline
     return `<div class="detail-top"><button class="icon-button detail-back" type="button" data-action="back" aria-label="Voltar para pessoas">${icon('chevron-left')}</button><span>Extrato da pessoa</span></div>
       <section class="detail-hero"><p class="eyebrow">PESSOA</p><h1>${esc(person.name)}</h1><p class="eyebrow">TOTAL PENDENTE</p><p class="hero-amount"><span class="currency">R$</span> ${F.digits(person.pending)}</p><div class="detail-split"><span>Já recebido<strong>${F.money(person.received)}</strong></span><span>Compras<strong>${person.purchases.length}</strong></span><span>Parcelas<strong>${person.entries.length}</strong></span></div></section>
       <div class="section-heading detail-list-head"><h2>Parcelas em aberto</h2><button class="text-link" type="button" data-action="receive-person">Receber</button></div><div class="transaction-list">${open.length ? open.map(x => transaction(x)).join('') : empty('Tudo recebido', 'Nenhuma parcela pendente.', 'check')}</div>
-      <div class="section-heading detail-list
+      <div class="section-heading detail-list-head"><h2>Histórico financeiro</h2></div><div class="simple-list">${payments.length ? payments.map(pay => `<button class="history-row" type="button" data-history="${esc(pay.installment.id)}"><span class="history-icon">${icon('check')}</span><span class="row-main"><strong>Recebimento · ${esc(pay.purchase.description)}</strong><small>${dateFull(pay.date)} · parcela ${pay.installment.number}/${pay.purchase.count}</small><span class="row-card">Cartão: ${esc(thirdCardName(pay.purchase))}</span></span><span class="row-right green"><strong>+ ${F.money(pay.amountCents)}</strong></span></button>`).join('') : empty('Sem recebimentos', 'O histórico aparecerá após o primeiro pagamento.', 'clock')}</div>
+      <div class="section-heading detail-list-head"><h2>Compras realizadas</h2></div><div class="simple-list">${person.purchases.map(purchaseRow).join('')}</div>`;
+  }
+  function forecastPage() {
+    const month = ui.forecastMonth;
+    const all = entries();
+    const selected = all.filter(x => x.installment.expectedDate.slice(0, 7) === month);
+    const planned = sumEntry(selected, x => x.installment.amountCents);
+    const received = sumEntry(selected, x => F.received(x.installment));
+    const months = Array.from({ length: 6 }, (_, index) => F.shiftMonth(month, index));
+    const values = months.map(m => sumEntry(all.filter(x => x.installment.expectedDate.slice(0, 7) === m), x => F.pending(x.installment)));
+    const max = Math.max(1, ...values);
+    return `${header()}<div class="cards-head"><p class="eyebrow">OLHANDO À FRENTE</p><h1 class="page-title" style="margin-top:9px">Previsão</h1><p class="cards-intro">Valores que as pessoas devem pagar em cada mês.</p></div>
+      <div class="month-row"><p class="eyebrow">MÊS</p><div class="month-picker"><button type="button" data-month="forecast:-1" aria-label="Mês anterior">${icon('chevron-left')}</button><span>${monthName(month)}</span><button type="button" data-month="forecast:1" aria-label="Próximo mês">${icon('chevron-right')}</button></div></div>
+      <section class="forecast-hero"><p class="eyebrow">PREVISTO A RECEBER</p><p class="hero-amount"><span class="currency">R$</span> ${F.digits(planned - received)}</p><div class="detail-split"><span>Total das parcelas<strong>${F.money(planned)}</strong></span><span>Já recebido<strong>${F.money(received)}</strong></span></div></section>
+      <div class="chart" role="img" aria-label="Previsão dos próximos seis meses">${months.map((m, index) => `<button class="chart-item ${index === 0 ? 'active' : ''}" type="button" data-forecast-month="${m}" aria-label="${monthName(m)}: ${F.money(values[index])}"><span class="chart-column"><span class="chart-bar" style="height:${Math.max(values[index] ? 8 : 2, Math.round(values[index] / max * 100))}%"></span></span><span class="chart-label">${monthName(m).slice(0, 3)}</span></button>`).join('')}</div>
+      <div class="late-callout"><span class="late-icon">${icon('clock')}</span><span><strong>Valores em atraso</strong><small>Parcelas anteriores ainda pendentes</small></span><strong>${F.money(totalLate())}</strong></div>
+      <div class="section-heading detail-list-head"><h2>Parcelas de ${monthName(month).split(' ')[0]}</h2><span class="subtle-count">${selected.length}</span></div><div class="transaction-list">${selected.length ? selected.sort((a, b) => a.installment.expectedDate.localeCompare(b.installment.expectedDate)).map(x => transaction(x)).join('') : empty('Sem parcelas previstas', 'Navegue para outro mês ou cadastre uma compra.', 'calendar')}</div>`;
+  }
+  function ownMonthEntries(cardId = null) {
+    return state.expenses.flatMap(expense => expense.parts.map((part, index) => ({ expense, part, index }))).filter(x => x.part.month === ui.ownMonth && (!cardId || x.expense.cardId === cardId));
+  }
+  function ownSummary(list) { return { total: F.sum(list.map(x => x.part.value)), paid: F.sum(list.map(x => x.part.paid || 0)) }; }
+  function ownCardRow(card) {
+    const s = ownSummary(ownMonthEntries(card.id));
+    return `<button class="own-card" type="button" data-own-card="${esc(card.id)}"><span class="own-card-symbol">${esc(initials(card.name))}</span><span class="row-main"><strong>${esc(card.name)}</strong><small>Fecha dia ${card.closingDay} · vence dia ${card.dueDay}</small></span><span class="row-right"><strong>${F.money(s.total - s.paid)}</strong><small>Falta pagar</small></span>${icon('chevron-right')}</button>`;
+  }
+  function ownExpenseRow(expense) {
+    const paid = F.sum(expense.parts.map(p => p.paid || 0));
+    return `<button class="simple-row" type="button" data-own-expense="${esc(expense.id)}"><span class="row-main"><strong>${esc(expense.description)}</strong><small>${expense.parts.length} parcela(s)</small><span class="row-card">Cartão: ${esc(personalCardName(expense))}</span></span><span class="row-right"><strong>${F.money(expense.total - paid)}</strong><small>Falta pagar</small></span>${icon('chevron-right')}</button>`;
+  }
+  function cashSection() {
+    const withdrawals = state.cash.withdrawals;
+    const withdrawn = F.sum(withdrawals.map(item => item.amountCents));
+    const returned = F.sum(withdrawals.map(cashPaid));
+    return `<section class="cash-section" aria-label="Caixinha Vanilton"><p class="cash-intro">Controle o que retirou, por quê e quanto falta devolver.</p><div class="cash-balance"><p class="eyebrow">FALTA DEVOLVER</p><strong>${F.money(withdrawn - returned)}</strong><div class="cash-totals"><span>Total retirado<strong>${F.money(withdrawn)}</strong></span><span>Já devolvido<strong>${F.money(returned)}</strong></span></div></div><button class="quiet-button" type="button" data-action="cash-new">${icon('plus')} Anotar retirada</button><div class="section-heading detail-list-head"><h2>Retiradas</h2><span class="subtle-count">${withdrawals.length}</span></div><div class="simple-list">${withdrawals.length ? withdrawals.slice().reverse().map(item => { const remaining = item.amountCents - cashPaid(item); const due = item.dueDate && remaining ? dueCountdown(item.dueDate) : null; return `<button class="simple-row cash-row" type="button" data-cash-item="${esc(item.id)}"><span class="row-main"><strong>${esc(item.purpose)}</strong><small>Retirado em ${dateFull(item.date)} · ${item.dueDate ? `devolver até ${dateFull(item.dueDate)}` : 'sem data para devolver'}</small>${due ? `<span class="transaction-due ${due.tone}">${due.label}</span>` : ''}</span><span class="row-right"><strong>${F.money(remaining)}</strong><small>${remaining ? 'Falta devolver' : 'Devolvido'}</small></span>${icon('chevron-right')}</button>`; }).join('') : empty('Nenhuma retirada', 'Anote a primeira retirada para acompanhar o saldo.', 'wallet')}</div></section>`;
+  }
+  function minePage() {
+    return `${header()}<div class="cash-page"><div class="cards-head"><p class="eyebrow">ESPAÇO PESSOAL</p><h1 class="page-title" style="margin-top:9px">Caixinha Vanilton</h1></div>${cashSection()}</div>`;
+  }
+  function ownCardDetail() {
+    const card = state.personalCards.find(x => x.id === ui.detail.id);
+    if (!card) { ui.detail = null; return minePage(); }
+    const s = ownSummary(ownMonthEntries(card.id));
+    const expenses = state.expenses.filter(x => x.cardId === card.id);
+    return `<div class="detail-top"><button class="icon-button detail-back" type="button" data-action="back" aria-label="Voltar">${icon('chevron-left')}</button><span>Cartão pessoal</span><button class="icon-button detail-menu" type="button" data-action="own-card-menu" aria-label="Opções do cartão">${icon('more')}</button></div>
+      <section class="detail-hero"><p class="eyebrow">CARTÃO PESSOAL</p><h1>${esc(card.name)}</h1><p class="eyebrow">FALTA PAGAR EM ${esc(monthName(ui.ownMonth).toUpperCase())}</p><p class="hero-amount"><span class="currency">R$</span> ${F.digits(s.total - s.paid)}</p><div class="detail-split"><span>Total do mês<strong>${F.money(s.total)}</strong></span><span>Já paguei<strong>${F.money(s.paid)}</strong></span></div></section>
+      <p class="detail-meta">${icon('calendar')} Fecha dia ${card.closingDay} · vence dia ${card.dueDay}</p><div class="section-heading detail-list-head"><h2>Despesas</h2><button class="text-link" type="button" data-action="new-expense">Adicionar</button></div><div class="simple-list">${expenses.length ? expenses.map(ownExpenseRow).join('') : empty('Sem despesas', 'Nenhuma compra neste cartão.', 'wallet')}</div>`;
+  }
+  function ownExpenseDetail() {
+    const expense = state.expenses.find(x => x.id === ui.detail.id);
+    if (!expense) { ui.detail = null; return minePage(); }
+    const paid = F.sum(expense.parts.map(p => p.paid || 0));
+    return `<div class="detail-top"><button class="icon-button detail-back" type="button" data-action="back" aria-label="Voltar">${icon('chevron-left')}</button><span>Despesa pessoal</span><button class="icon-button detail-menu" type="button" data-action="expense-menu" aria-label="Opções da despesa">${icon('more')}</button></div>
+      <section class="detail-hero"><p class="eyebrow">MINHA COMPRA</p><h1>${esc(expense.description)}</h1><p class="eyebrow">FALTA PAGAR</p><p class="hero-amount"><span class="currency">R$</span> ${F.digits(expense.total - paid)}</p><div class="detail-split"><span>Valor total<strong>${F.money(expense.total)}</strong></span><span>Já paguei<strong>${F.money(paid)}</strong></span></div></section>
+      <p class="detail-meta">${icon('card')} Cartão: ${esc(personalCardName(expense))} · ${expense.parts.length} parcela(s)</p>
+      <div class="section-heading detail-list-head"><h2>Parcelas</h2></div><div class="simple-list">${expense.parts.map((part, index) => {
+        const remaining = part.value - (part.paid || 0);
+        return `<button class="simple-row" type="button" data-own-pay="${esc(expense.id)}:${index}"><span class="row-main"><strong>Parcela ${index + 1}/${expense.parts.length}</strong><small>${monthName(part.month)} · pago ${F.money(part.paid || 0)}</small><span class="row-card">Cartão: ${esc(personalCardName(expense))}</span></span><span class="row-right"><strong>${F.money(remaining)}</strong><small class="${remaining ? '' : 'green'}">${remaining ? 'Falta pagar' : 'Pago'}</small></span>${icon('chevron-right')}</button>`;
+      }).join('')}</div>`;
+  }
+  function render() {
+    const detail = ui.detail;
+    $('app').innerHTML = detail ? ({ card: cardDetail, purchase: purchaseDetail, person: personDetail, ownCard: ownCardDetail, ownExpense: ownExpenseDetail }[detail.type] || home)() : ({ home, cards: cardsPage, people: peoplePage, forecast: forecastPage, mine: minePage }[ui.page] || home)();
+    document.querySelectorAll('[data-nav]').forEach(button => { const active = button.dataset.nav === ui.page; button.classList.toggle('active', active); button.setAttribute('aria-current', active ? 'page' : 'false'); });
+  }
+  function animateScreen() {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    $('app').animate?.([{ opacity: 0.7, transform: 'translateX(8px)' }, { opacity: 1, transform: 'translateX(0)' }], { duration: 170, easing: 'ease-out' });
+  }
+
+  function closeOverlays() {
+    const hadSheet = !!ui.sheet;
+    ui.sheet = null;
+    $('appSheet').hidden = true;
+    $('scrim').hidden = true;
+    $('actionMenu').hidden = true;
+    $('fab').setAttribute('aria-expanded', 'false');
+    document.querySelector('.app-shell').inert = false;
+    document.body.style.overflow = '';
+    if (hadSheet) {
+      const focusTarget = ui.returnFocus?.isConnected ? ui.returnFocus : document.querySelector('.nav-item.active');
+      focusTarget?.focus({ preventScroll: true });
+    }
+    ui.returnFocus = null;
+  }
+  function openMenu() {
+    if (!$('actionMenu').hidden) { closeOverlays(); return; }
+    $('scrim').hidden = false;
+    $('actionMenu').hidden = false;
+    $('fab').setAttribute('aria-expanded', 'true');
+  }
+  function openSheet(type, options = {}) {
+    if (!ui.sheet) ui.returnFocus = document.activeElement;
+    $('actionMenu').hidden = true;
+    $('fab').setAttribute('aria-expanded', 'false');
+    ui.sheet = { type, ...options };
+    $('scrim').hidden = false;
+    $('appSheet').hidden = false;
+    document.querySelector('.app-shell').inert = true;
+    document.body.style.overflow = 'hidden';
+    renderSheet();
+  }
+  function sheetHeader(eyebrow, title) { $('sheetEyebrow').textContent = eyebrow; $('sheetTitle').textContent = title; }
+  function renderSheet() {
+    if (!ui.sheet) return;
+    const sheet = ui.sheet;
+    let body = '';
+    if (sheet.type === 'payment') {
+      sheetHeader('RECEBIMENTO RÁPIDO', sheet.stage === 'person' ? 'Quem pagou?' : sheet.stage === 'installment' ? 'Qual parcela?' : sheet.stage === 'history' ? 'Histórico da parcela' : sheet.stage === 'success' ? 'Recebimento registrado' : sheet.editPaymentId ? 'Corrigir recebimento' : 'Confirmar valor');
+      body = paymentSheetBody(sheet);
+    } else if (sheet.type === 'card-form') {
+      const card = sheet.id ? cardById(sheet.id) : null;
+      sheetHeader('CARTÕES DE TERCEIROS', card ? 'Editar cartão' : 'Novo cartão');
+      body = `<form id="cardForm" class="form-stack"><label>Nome do cartão<input name="name" maxlength="100" required placeholder="Ex.: Nubank" value="${esc(card?.name || '')}"></label><div class="form-row"><label>Dia de fechamento<input name="closingDay" type="number" min="1" max="31" required value="${card?.closingDay || ''}"></label><label>Dia de vencimento<input name="dueDay" type="number" min="1" max="31" required value="${card?.dueDay || ''}"></label></div><p class="form-note">Alterações do cartão valem para as próximas compras. Parcelas já criadas mantêm suas datas.</p><button class="primary-button" type="submit">Salvar cartão</button></form>`;
+    } else if (sheet.type === 'purchase-form') {
+      sheetHeader('COMPRA DE TERCEIROS', sheet.id ? 'Editar compra' : 'Nova compra');
+      body = purchaseFormBody(sheet);
+    } else if (sheet.type === 'own-card-form') {
+      const card = sheet.id ? state.personalCards.find(x => x.id === sheet.id) : null;
+      sheetHeader('CARTÃO PESSOAL', card ? 'Editar cartão' : 'Novo cartão pessoal');
+      body = `<form id="ownCardForm" class="form-stack"><label>Nome do cartão<input name="name" maxlength="100" required placeholder="Ex.: Nubank pessoal" value="${esc(card?.name || '')}"></label><div class="form-row"><label>Dia de fechamento<input name="closingDay" type="number" min="1" max="31" required value="${card?.closingDay || ''}"></label><label>Dia de vencimento<input name="dueDay" type="number" min="1" max="31" required value="${card?.dueDay || ''}"></label></div><button class="primary-button" type="submit">Salvar cartão pessoal</button></form>`;
+    } else if (sheet.type === 'expense-form') {
+      const expense = sheet.id ? state.expenses.find(x => x.id === sheet.id) : null;
+      sheetHeader('MINHAS DESPESAS', expense ? 'Editar despesa' : 'Nova despesa');
+      body = `<form id="expenseForm" class="form-stack"><label>O que comprei<input name="description" maxlength="200" required placeholder="Ex.: Celular, roupa, assinatura" value="${esc(expense?.description || '')}"></label><label>Cartão pessoal<select name="cardId" required>${state.personalCards.map(card => `<option value="${esc(card.id)}" ${card.id === (expense?.cardId || sheet.cardId) ? 'selected' : ''}>${esc(card.name)}</option>`).join('')}</select></label><div class="form-row"><label>Valor total (R$)<input name="total" inputmode="decimal" required placeholder="150,00" value="${expense ? F.inputMoney(expense.total) : ''}"></label><label>Parcelas<input name="count" type="number" min="1" max="120" required value="${expense?.parts.length || 1}"></label></div><label>Primeira fatura<input name="firstMonth" type="month" required value="${expense?.firstMonth || ui.ownMonth}"></label><button class="primary-button" type="submit">Salvar despesa</button></form>`;
+    } else if (sheet.type === 'own-payment') {
+      sheetHeader('MINHAS DESPESAS', 'Pagar parcela');
+      body = ownPaymentBody(sheet);
+    } else if (sheet.type === 'cash-form') {
+      const item = state.cash.withdrawals.find(x => x.id === sheet.id);
+      sheetHeader('CAIXINHA VANILTON', item ? 'Editar retirada' : 'Nova retirada');
+      body = `<form id="cashForm" class="form-stack"><label>Para que retirou?<input name="purpose" maxlength="200" required placeholder="Ex.: compra, conta, emergência" value="${esc(item?.purpose || '')}"></label><label>Valor retirado (R$)<input name="amount" inputmode="decimal" required placeholder="150,00" value="${item ? F.inputMoney(item.amountCents) : ''}"></label><label>Data da retirada<input name="date" type="date" required value="${item?.date || today()}"></label><label>Dia para devolver (opcional)<input name="dueDate" type="date" value="${item?.dueDate || ''}"></label><button class="primary-button" type="submit">Salvar retirada</button></form>`;
+    } else if (sheet.type === 'cash-detail') {
+      const item = state.cash.withdrawals.find(x => x.id === sheet.id);
+      sheetHeader('CAIXINHA VANILTON', 'Detalhes da retirada');
+      if (!item) body = empty('Retirada não encontrada', 'Feche este painel e tente novamente.');
+      else {
+        const remaining = item.amountCents - cashPaid(item);
+        body = `<div class="sheet-person"><span class="avatar">${icon('wallet')}</span><div><strong>${esc(item.purpose)}</strong><p>Retirado em ${dateFull(item.date)}</p><p>${item.dueDate ? `Devolver até ${dateFull(item.dueDate)}` : 'Sem data definida para devolver'}</p></div></div><div class="payment-totals"><span>Valor retirado</span><strong>${F.money(item.amountCents)}</strong></div><div class="payment-totals"><span>Já devolvido</span><strong>${F.money(cashPaid(item))}</strong></div><div class="payment-totals"><span>Falta devolver</span><strong>${F.money(remaining)}</strong></div>${remaining ? `<button class="primary-button" type="button" data-cash-pay="${esc(item.id)}">Registrar devolução</button>` : '<p class="paid-message">Tudo devolvido.</p>'}<p class="sheet-subheading">HISTÓRICO DE DEVOLUÇÕES</p>${item.payments.length ? item.payments.slice().reverse().map(pay => `<div class="payment-history-row"><span><strong>${F.money(pay.amountCents)}</strong><small>${dateFull(pay.date)}</small></span><button type="button" data-cash-edit-pay="${esc(pay.id)}" aria-label="Corrigir devolução">${icon('edit')}</button><button type="button" data-cash-delete-pay="${esc(pay.id)}" aria-label="Excluir devolução">${icon('trash')}</button></div>`).join('') : '<p class="form-note">Nenhuma devolução registrada.</p>'}<div class="sheet-actions" style="margin-top:24px"><button type="button" data-cash-edit="${esc(item.id)}">${icon('edit')} Editar retirada</button><button type="button" data-cash-delete="${esc(item.id)}">${icon('trash')} Excluir retirada</button></div>`;
+      }
+    } else if (sheet.type === 'cash-payment') {
+      const item = state.cash.withdrawals.find(x => x.id === sheet.id);
+      const old = item?.payments.find(x => x.id === sheet.paymentId);
+      sheetHeader('CAIXINHA VANILTON', old ? 'Corrigir devolução' : 'Registrar devolução');
+      if (!item) body = empty('Retirada não encontrada', 'Feche este painel e tente novamente.');
+      else body = `<p class="form-note">${esc(item.purpose)} · falta devolver ${F.money(item.amountCents - cashPaid(item))}</p><form id="cashPaymentForm" class="form-stack"><label>Valor devolvido (R$)<input name="amount" inputmode="decimal" required value="${F.inputMoney(old?.amountCents || item.amountCents - cashPaid(item))}"></label><label>Data da devolução<input name="date" type="date" max="${today()}" required value="${old?.date || today()}"></label><button class="primary-button" type="submit">Salvar devolução</button></form>`;
+    } else if (sheet.type === 'settings') {
+      sheetHeader('NEXCELL CARTÕES', 'Configurações e backup');
+      body = `<p class="form-note">Os dados ficam neste navegador e endereço. Guarde um backup para trocar de aparelho.</p><p class="sheet-subheading">EXPORTAR</p><div class="sheet-actions"><button type="button" data-sheet-action="export-all">${icon('download')} Backup completo <small>Cartões, recebíveis, despesas pessoais e Caixinha Vanilton</small></button><button type="button" data-sheet-action="export-third">${icon('download')} Somente recebíveis <small>Compatível com o backup antigo</small></button><button type="button" data-sheet-action="export-own">${icon('download')} Somente despesas pessoais <small>Cartões pessoais e compras</small></button></div><p class="sheet-subheading">RESTAURAR</p><div class="sheet-actions"><button type="button" data-sheet-action="import">${icon('upload')} Restaurar arquivo JSON <small>Backup completo ou dos formatos anteriores</small></button></div>`;
+    } else if (sheet.type === 'context') {
+      sheetHeader('OPÇÕES', sheet.title);
+      body = `<div class="sheet-actions">${sheet.options.map(option => `<button type="button" data-context="${esc(option.action)}">${icon(option.icon)} ${esc(option.label)}</button>`).join('')}</div>`;
+    } else if (sheet.type === 'confirm') {
+      sheetHeader('CONFIRMAR AÇÃO', sheet.title);
+      body = `<p class="confirm-message">${esc(sheet.message)}</p><div class="confirm-buttons"><button type="button" class="quiet-button" data-sheet-action="cancel-confirm">Cancelar</button><button type="button" class="primary-button ${sheet.danger ? 'danger-button' : ''}" data-sheet-action="confirm">${esc(sheet.button || 'Confirmar')}</button></div>`;
+    } else if (sheet.type === 'all-receipts') {
+      sheetHeader('RECEBÍVEIS', 'Parcelas em aberto');
+      body = `<div class="sheet-transactions">${openEntries().sort((a, b) => a.installment.expectedDate.localeCompare(b.installment.expectedDate)).map(x => transaction(x, 'pay-entry', true)).join('') || empty('Tudo em dia', 'Nenhuma parcela pendente.', 'check')}</div>`;
+    } else if (sheet.type === 'recent-payments') {
+      sheetHeader('HISTÓRICO', 'Últimos recebimentos');
+      body = `<div class="sheet-transactions">${recentPayments().map(recentPaymentRow).join('') || empty('Ainda sem recebimentos', 'Os pagamentos registrados aparecerão aqui.', 'clock')}</div>`;
+    }
+    $('sheetContent').innerHTML = body;
+    $('appSheet').scrollTop = 0;
+    $('appSheet').focus({ preventScroll: true });
+  }
+  function paymentPersonRows(query = '') {
+    const all = openEntries().sort((a, b) => a.installment.expectedDate.localeCompare(b.installment.expectedDate));
+    const keys = [...new Set(all.map(x => personKey(x.purchase.person)))].filter(key => key.includes(query.trim().toLocaleLowerCase('pt-BR'))).slice(0, query ? undefined : 6);
+    return keys.length ? keys.map(key => {
+      const matching = all.filter(x => personKey(x.purchase.person) === key);
+      const name = matching[0].purchase.person;
+      return `<button type="button" class="sheet-choice" data-payment-person="${esc(key)}"><span class="avatar ${avatarTone(name)}">${esc(initials(name))}</span><span class="sheet-choice-body"><strong>${esc(name)}</strong><small>${matching.length} parcela(s) em aberto</small></span><span class="choice-end">${F.money(sumEntry(matching, x => F.pending(x.installment)))}</span>${icon('chevron-right')}</button>`;
+    }).join('') : empty('Nenhuma pessoa encontrada', 'Tente outro nome.', 'users');
+  }
+  function paymentSheetBody(sheet) {
+    if (sheet.stage === 'person') return `<label class="search-field">${icon('search')}<input id="paymentSearch" type="search" placeholder="Buscar pessoa" autocomplete="off" aria-label="Buscar pessoa" value="${esc(sheet.query || '')}"></label><p class="sheet-subheading">PESSOAS COM PARCELAS EM ABERTO</p><div id="paymentPeople">${paymentPersonRows(sheet.query)}</div>${new Set(openEntries().map(x => personKey(x.purchase.person))).size > 6 ? '<p class="form-note" style="margin-top:14px">Busque pelo nome para encontrar as demais pessoas.</p>' : ''}`;
+    if (sheet.stage === 'installment') {
+      const list = openEntries().filter(x => personKey(x.purchase.person) === sheet.personKey).sort((a, b) => a.installment.expectedDate.localeCompare(b.installment.expectedDate));
+      const name = list[0]?.purchase.person || '';
+      return `<div class="sheet-person"><span class="avatar ${avatarTone(name)}">${esc(initials(name))}</span><div><strong>${esc(name)}</strong><p>${list.length} parcela(s) em aberto</p></div></div><p class="sheet-subheading">SELECIONE UMA PARCELA</p>${list.map(x => `<button type="button" class="sheet-choice" data-payment-entry="${esc(x.installment.id)}"><span class="sheet-choice-body"><strong>${esc(x.purchase.description)} · ${x.installment.number}/${x.purchase.count}</strong><small>Vence ${dateName(x.installment.expectedDate)}</small><span class="row-card">Cartão: ${esc(thirdCardName(x.purchase))}</span></span><span class="choice-end">${F.money(F.pending(x.installment))}<small class="${late(x) ? 'status late' : ''}">${late(x) ? 'Atrasado' : 'Pendente'}</small></span>${icon('chevron-right')}</button>`).join('')}<button class="sheet-back" type="button" data-sheet-action="payment-back-person">← Trocar pessoa</button>`;
+    }
+    if (sheet.stage === 'success') {
+      const paidEntry = entries().find(x => x.installment.id === sheet.installmentId);
+      return `<div class="success-state"><div class="success-mark">${icon('check')}</div><h3>Recebimento salvo.</h3><p>Cartão: ${esc(paidEntry ? thirdCardName(paidEntry.purchase) : 'não encontrado')}<br>O saldo e o histórico foram atualizados.</p><button type="button" class="primary-button" data-sheet-action="close">Concluir</button></div>`;
+    }
+    const x = entries().find(x => x.installment.id === sheet.installmentId);
+    if (!x) return empty('Parcela não encontrada', 'Feche este painel e tente novamente.');
+    const remaining = F.pending(x.installment);
+    if (sheet.stage === 'history') return `<div class="sheet-person"><span class="avatar ${avatarTone(x.purchase.person)}">${esc(initials(x.purchase.person))}</span><div><strong>${esc(x.purchase.person)}</strong><p>${esc(x.purchase.description)} · ${x.installment.number}/${x.purchase.count}</p><p class="sheet-card">Cartão: ${esc(thirdCardName(x.purchase))}</p></div></div><div class="payment-totals"><span>Saldo da parcela</span><strong>${F.money(remaining)}</strong></div><p class="sheet-subheading">PAGAMENTOS</p>${x.installment.payments.length ? x.installment.payments.slice().sort((a, b) => b.date.localeCompare(a.date)).map(pay => `<div class="payment-history-row"><span><strong>${F.money(pay.amountCents)}</strong><small>${dateFull(pay.date)}${pay.date < x.installment.expectedDate ? ' · antecipado' : ''}</small><small>Cartão: ${esc(thirdCardName(x.purchase))}</small></span><button type="button" data-edit-payment="${esc(pay.id)}" aria-label="Corrigir pagamento">${icon('edit')}</button><button type="button" data-delete-payment="${esc(pay.id)}" aria-label="Excluir pagamento">${icon('trash')}</button></div>`).join('') : empty('Sem pagamentos', 'Nenhum recebimento registrado.', 'clock')}${remaining > 0 ? '<button type="button" class="primary-button history-add" data-sheet-action="payment-add">Novo recebimento</button>' : ''}`;
+    const old = x.installment.payments.find(p => p.id === sheet.editPaymentId);
+    const max = remaining + (old?.amountCents || 0);
+    const dateControl = old || sheet.showDate ? `<label class="date-field">Data do recebimento<input name="date" type="date" max="${today()}" value="${old?.date || today()}" required></label>` : `<input type="hidden" name="date" value="${today()}"><div class="date-default"><span>Data do recebimento<strong>Hoje · ${dateFull(today())}</strong></span><button type="button" data-sheet-action="payment-date">Alterar</button></div>`;
+    return `<div class="sheet-person"><span class="avatar ${avatarTone(x.purchase.person)}">${esc(initials(x.purchase.person))}</span><div><strong>${esc(x.purchase.person)}</strong><p>${esc(x.purchase.description)} · ${x.installment.number}/${x.purchase.count} · ${dateName(x.installment.expectedDate)}</p><p class="sheet-card">Cartão: ${esc(thirdCardName(x.purchase))}</p></div></div><form id="paymentForm"><div class="amount-field"><label for="paymentAmount">Valor recebido</label><span class="prefix">R$</span><input id="paymentAmount" name="amount" inputmode="decimal" autocomplete="off" value="${F.inputMoney(old?.amountCents || remaining)}" required></div><p class="balance-hint">Saldo disponível: ${F.money(max)} · edite para pagamento parcial</p>${dateControl}<div class="payment-totals"><span>Após o recebimento, restará</span><strong id="remaining">${F.money(old ? max - old.amountCents : 0)}</strong></div><button class="primary-button" type="submit">${icon('check')} ${old ? 'Salvar correção' : 'Confirmar recebimento'}</button></form><button class="sheet-back" type="button" data-sheet-action="payment-history">Ver histórico e correções</button>`;
+  }
+  function purchaseFormBody(sheet) {
+    const old = sheet.id ? state.third.purchases.find(x => x.id === sheet.id) : null;
+    const draft = sheet.draft || { person: old?.person || '', description: old?.description || '', cardId: old?.cardId || sheet.cardId || state.third.cards[0]?.id || '', total: old ? F.inputMoney(old.totalCents) : '', purchaseDate: old?.purchaseDate || today(), count: old?.count || 1, firstMonth: old?.firstMonth || '', expectedDate: old?.expectedDate || '' };
+    sheet.draft = draft;
+    if (sheet.step === 2) return `<div class="step-indicator">ETAPA 2 DE 2 · DATAS E PARCELAS</div><form id="purchaseStep2" class="form-stack"><div class="form-row"><label>Data da compra<input name="purchaseDate" type="date" required value="${esc(draft.purchaseDate)}"></label><label>Parcelas<input name="count" type="number" min="1" max="120" required value="${draft.count}"></label></div><label>Primeira fatura · mês de vencimento<input name="firstMonth" type="month" required value="${esc(draft.firstMonth)}"></label><label>Primeira data prevista para a pessoa pagar<input name="expectedDate" type="date" required value="${esc(draft.expectedDate)}"></label><p class="form-note">As demais parcelas vencem mensalmente. Atrasos usam a data prevista da pessoa, não a data de pagamento ao banco.</p><div class="preview-panel" id="purchasePreview"></div><button class="primary-button" type="submit">Salvar compra</button></form><button type="button" class="sheet-back" data-sheet-action="purchase-back">← Voltar aos dados da compra</button>`;
+    return `<div class="step-indicator">ETAPA 1 DE 2 · DADOS DA COMPRA</div><form id="purchaseStep1" class="form-stack"><label>Nome da pessoa<input name="person" maxlength="200" required placeholder="Quem vai pagar?" list="knownPeople" value="${esc(draft.person)}"><datalist id="knownPeople">${people().map(p => `<option value="${esc(p.name)}"></option>`).join('')}</datalist></label><label>O que comprou<textarea name="description" maxlength="4000" required placeholder="Ex.: Celular, notebook, eletrodoméstico">${esc(draft.description)}</textarea></label><label>Cartão utilizado<select name="cardId" required>${state.third.cards.map(card => `<option value="${esc(card.id)}" ${card.id === draft.cardId ? 'selected' : ''}>${esc(card.name)}</option>`).join('')}</select></label><label>Valor total (R$)<input name="total" inputmode="decimal" required placeholder="1500,00" value="${esc(draft.total)}"></label><button class="primary-button" type="submit">Continuar ${icon('chevron-right')}</button></form>`;
+  }
+  function ownPaymentBody(sheet) {
+    const expense = state.expenses.find(x => x.id === sheet.expenseId);
+    const part = expense?.parts[sheet.index];
+    if (!part) return empty('Parcela não encontrada', 'Feche este painel e tente novamente.');
+    const remaining = part.value - (part.paid || 0);
+    if (sheet.stage === 'success') return `<div class="success-state"><div class="success-mark">${icon('check')}</div><h3>Pagamento salvo.</h3><p>Cartão: ${esc(personalCardName(expense))}<br>O saldo da sua despesa foi atualizado.</p><button type="button" class="primary-button" data-sheet-action="close">Concluir</button></div>`;
+    return `<div class="sheet-person"><span class="avatar">${esc(initials(expense.description))}</span><div><strong>${esc(expense.description)}</strong><p>Parcela ${sheet.index + 1}/${expense.parts.length} · ${monthName(part.month)}</p><p class="sheet-card">Cartão: ${esc(personalCardName(expense))}</p></div></div><div class="payment-totals"><span>Valor da parcela</span><strong>${F.money(part.value)}</strong></div><div class="payment-totals"><span>Já paguei</span><strong>${F.money(part.paid || 0)}</strong></div>${remaining > 0 ? `<form id="ownPaymentForm"><div class="amount-field"><label for="ownPaymentAmount">Valor pago agora</label><span class="prefix">R$</span><input id="ownPaymentAmount" name="amount" inputmode="decimal" value="${F.inputMoney(remaining)}" required></div><p class="balance-hint">Restante da parcela: ${F.money(remaining)}</p><button class="primary-button" type="submit">${icon('check')} Confirmar pagamento</button></form>` : '<p class="paid-message">Esta parcela está paga.</p>'}${(part.paid || 0) > 0 ? '<button type="button" class="sheet-back danger-text" data-sheet-action="own-payment-reset">Zerar pagamento desta parcela</button>' : ''}`;
+  }
+  function confirmAction(title, message, callback, options = {}) {
+    ui.confirm = callback;
+    openSheet('confirm', { title, message, danger: !!options.danger, button: options.button || 'Confirmar' });
+  }
+  function openPayment(installmentId = null, history = false, key = null) {
+    if (state.errors.third) { showToast('Restaure um backup válido antes de registrar recebimentos.'); return; }
+    const stage = installmentId ? (history ? 'history' : 'amount') : key ? 'installment' : 'person';
+    openSheet('payment', { stage, installmentId, personKey: key || null, query: '', editPaymentId: null });
+    if (stage === 'person') $('paymentSearch')?.focus();
+  }
+  function openPurchase(id = null, cardId = null) {
+    if (state.errors.third) { showToast('Restaure um backup válido antes de salvar compras.'); return; }
+    if (!state.third.cards.length) { openSheet('card-form'); showToast('Cadastre um cartão antes da primeira compra.'); return; }
+    openSheet('purchase-form', { id, cardId, step: 1, draft: null });
+  }
+  function openExpense(id = null, cardId = null) {
+    if (state.errors.expenses || state.errors.personalCards) { showToast('Restaure um backup pessoal válido antes de salvar despesas.'); return; }
+    if (!state.personalCards.length) { openSheet('own-card-form'); showToast('Cadastre um cartão pessoal antes da primeira despesa.'); return; }
+    openSheet('expense-form', { id, cardId });
+  }
+  function openOwnPayment(value) {
+    const [expenseId, rawIndex] = value.split(':');
+    const index = Number(rawIndex);
+    if (state.expenses.some(x => x.id === expenseId && x.parts[index])) openSheet('own-payment', { expenseId, index, stage: 'amount' });
+  }
+  function updatePurchasePreview() {
+    const form = $('purchaseStep2');
+    if (!form) return;
+    try {
+      const total = F.parseMoney(ui.sheet.draft.total);
+      const count = Number(form.elements.count.value);
+      const values = F.split(total, count);
+      $('purchasePreview').textContent = `${count} parcela(s) de ${F.money(values[0])}${values[0] !== values.at(-1) ? ` a ${F.money(values.at(-1))}` : ''}. Total exato: ${F.money(F.sum(values))}.`;
+    } catch { $('purchasePreview').textContent = 'Confira valor e quantidade para calcular as parcelas.'; }
+  }
+  function downloadJSON(filename, payload) {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
+    const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = filename;
+    document.body.append(anchor); anchor.click(); anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  function exportBackup(kind) {
+    try {
+      if ((kind === 'all' && Object.keys(state.errors).length) || (kind === 'third' && state.errors.third) || (kind === 'own' && (state.errors.personalCards || state.errors.expenses))) throw new Error('Há dados inválidos neste navegador. Restaure um backup antes de exportar.');
+      if (kind === 'third') downloadJSON(`nexcell-cartoes-${today()}.json`, { ...state.third, exportedAt: new Date().toISOString() });
+      if (kind === 'own') downloadJSON('nexcell-minhas-despesas.json', { version: 2, expenses: state.expenses, personalCards: state.personalCards });
+      if (kind === 'all') downloadJSON(`nexcell-completo-${today()}.json`, { format: 'nexcell-completo-v3', version: 3, exportedAt: new Date().toISOString(), third: state.third, personalCards: state.personalCards, expenses: state.expenses, cash: state.cash });
+      showToast('Backup exportado.');
+    } catch (error) { showToast(storageMessage(error)); }
+  }
+  function restoreValues(updates) {
+    const previous = Object.fromEntries(Object.keys(updates).map(key => [key, localStorage.getItem(key)]));
+    try {
+      for (const [key, value] of Object.entries(updates)) localStorage.setItem(key, JSON.stringify(value));
+    } catch (error) {
+      for (const [key, value] of Object.entries(previous)) {
+        try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* Conteúdo anterior permanece sempre que o navegador permitir. */ }
+      }
+      throw error;
+    }
+    readAll(); render();
+  }
+  async function importBackup(file) {
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      let updates, description;
+      if (data?.format === 'nexcell-completo-v3' && data.version === 3) {
+        const third = F.validateThird(F.clone(data.third));
+        const expenses = F.validateExpenses(F.clone(data.expenses));
+        const cards = F.validatePersonalCards(F.clone(data.personalCards));
+        if (expenses.some(x => !cards.some(c => c.id === x.cardId))) throw new Error('Há despesas sem cartão pessoal no backup.');
+        updates = { [F.KEYS.third]: third, [F.KEYS.personalCards]: cards, [F.KEYS.expenses]: expenses };
+        if (data.cash !== undefined) updates[CASH_KEY] = validateCash(F.clone(data.cash));
+        description = `${third.cards.length} cartão(ões) de terceiros, ${third.purchases.length} compra(s) e ${expenses.length} despesa(s) pessoal(is)`;
+      } else if (data?.version === 1) {
+        const third = F.validateThird(F.clone(data));
+        updates = { [F.KEYS.third]: third };
+        description = `${third.cards.length} cartão(ões) e ${third.purchases.length} compra(s) de terceiros`;
+      } else if (data?.version === 2 && Array.isArray(data.expenses) && Array.isArray(data.personalCards)) {
+        const expenses = F.validateExpenses(F.clone(data.expenses));
+        const cards = F.validatePersonalCards(F.clone(data.personalCards));
+        if (expenses.some(x => !cards.some(c => c.id === x.cardId))) throw new Error('Há despesas sem cartão pessoal no backup.');
+        updates = { [F.KEYS.personalCards]: cards, [F.KEYS.expenses]: expenses };
+        description = `${cards.length} cartão(ões) e ${expenses.length} despesa(s) pessoal(is)`;
+      } else throw new Error('Formato de backup não reconhecido.');
+      confirmAction('Restaurar backup', `O arquivo contém ${description}. Os dados atuais das mesmas categorias serão substituídos. Exporte um backup antes de continuar.`, () => {
+        try { restoreValues(updates); showToast('Backup restaurado.'); return true; } catch (error) { showToast(storageMessage(error)); return false; }
+      }, { danger: true, button: 'Restaurar dados' });
+    } catch (error) { showToast(`Arquivo não restaurado. ${storageMessage(error)}`); }
+  }
+  function showContext(type) {
+    const detail = ui.detail;
+    if (!detail) return;
+    const settings = {
+      'card-menu': { title: 'Cartão', options: [{ action: 'edit-card', icon: 'edit', label: 'Editar cartão' }, { action: 'delete-card', icon: 'trash', label: 'Excluir cartão' }] },
+      'purchase-menu': { title: 'Compra', options: [{ action: 'edit-purchase', icon: 'edit', label: 'Editar compra' }, { action: 'delete-purchase', icon: 'trash', label: 'Excluir compra' }] },
+      'own-card-menu': { title: 'Cartão pessoal', options: [{ action: 'edit-own-card', icon: 'edit', label: 'Editar cartão pessoal' }, { action: 'delete-own-card', icon: 'trash', label: 'Excluir cartão pessoal' }] },
+      'expense-menu': { title: 'Despesa pessoal', options: [{ action: 'edit-expense', icon: 'edit', label: 'Editar despesa' }, { action: 'delete-expense', icon: 'trash', label: 'Excluir despesa' }] }
+    };
+    openSheet('context', { ...settings[type], targetId: detail.id });
+  }
+  function contextAction(action, id) {
+    closeOverlays();
+    if (action === 'edit-card') { openSheet('card-form', { id }); return; }
+    if (action === 'edit-purchase') { openPurchase(id); return; }
+    if (action === 'edit-own-card') { openSheet('own-card-form', { id }); return; }
+    if (action === 'edit-expense') { openExpense(id); return; }
+    if (action === 'delete-card') {
+      const card = cardById(id);
+      const purchases = state.third.purchases.filter(x => x.cardId === id);
+      const payments = F.sum(purchases.map(x => x.installments.reduce((n, i) => n + i.payments.length, 0)));
+      confirmAction('Excluir cartão', `Excluir ${card.name}? ${purchases.length} compra(s), todas as parcelas e ${payments} recebimento(s) associados também serão removidos.`, () => commitThird(next => { next.cards = next.cards.filter(x => x.id !== id); next.purchases = next.purchases.filter(x => x.cardId !== id); }, 'Cartão excluído.'), { danger: true, button: 'Excluir cartão' });
+    }
+    if (action === 'delete-purchase') {
+      const purchase = state.third.purchases.find(x => x.id === id);
+      const payments = purchase.installments.reduce((n, i) => n + i.payments.length, 0);
+      confirmAction('Excluir compra', `Excluir a compra de ${purchase.person}: ${purchase.description}? ${purchase.count} parcela(s) e ${payments} recebimento(s) serão removidos.`, () => commitThird(next => { next.purchases = next.purchases.filter(x => x.id !== id); }, 'Compra excluída.'), { danger: true, button: 'Excluir compra' });
+    }
+    if (action === 'delete-own-card') {
+      const card = state.personalCards.find(x => x.id === id);
+      if (state.expenses.some(x => x.cardId === id)) { showToast('Este cartão tem despesas. Mova ou exclua as despesas antes de excluí-lo.'); return; }
+      confirmAction('Excluir cartão pessoal', `Excluir ${card.name}?`, () => commitPersonal('cards', cards => { const index = cards.findIndex(x => x.id === id); cards.splice(index, 1); }, 'Cartão pessoal excluído.'), { danger: true, button: 'Excluir cartão' });
+    }
+    if (action === 'delete-expense') {
+      const expense = state.expenses.find(x => x.id === id);
+      confirmAction('Excluir despesa', `Excluir ${expense.description} e todos os pagamentos acumulados nas parcelas?`, () => commitPersonal('expenses', (_cards, expenses) => { const index = expenses.findIndex(x => x.id === id); expenses.splice(index, 1); }, 'Despesa excluída.'), { danger: true, button: 'Excluir despesa' });
+    }
+  }
+  function navigate(page) {
+    ui.page = page; ui.detail = null; ui.previousDetail = null;
+    closeOverlays(); render(); animateScreen(); window.scrollTo(0, 0);
+  }
+  function showDetail(type, id) {
+    ui.previousDetail = ui.detail && ['purchase', 'ownExpense'].includes(type) ? { ...ui.detail } : null;
+    ui.detail = { type, id }; render(); animateScreen(); window.scrollTo(0, 0);
+  }
+  function back() {
+    ui.detail = ui.previousDetail || null; ui.previousDetail = null;
+    render(); animateScreen(); window.scrollTo(0, 0);
+  }
+  document.addEventListener('click', event => {
+    const nav = event.target.closest('[data-nav]');
+    if (nav) { navigate(nav.dataset.nav); return; }
+    const month = event.target.closest('[data-month]');
+    if (month) { const [type, offset] = month.dataset.month.split(':'); ui[`${type}Month`] = F.shiftMonth(ui[`${type}Month`], Number(offset)); render(); return; }
+    const chartMonth = event.target.closest('[data-forecast-month]');
+    if (chartMonth) { ui.forecastMonth = chartMonth.dataset.forecastMonth; render(); return; }
+    const card = event.target.closest('[data-card]');
+    if (card) { showDetail('card', card.dataset.card); return; }
+    const purchase = event.target.closest('[data-purchase]');
+    if (purchase) { showDetail('purchase', purchase.dataset.purchase); return; }
+    const person = event.target.closest('[data-person-detail]');
+    if (person) { showDetail('person', person.dataset.personDetail); return; }
+    const ownCard = event.target.closest('[data-own-card]');
+    if (ownCard) { showDetail('ownCard', ownCard.dataset.ownCard); return; }
+    const ownExpense = event.target.closest('[data-own-expense]');
+    if (ownExpense) { showDetail('ownExpense', ownExpense.dataset.ownExpense); return; }
+    const ownPay = event.target.closest('[data-own-pay]');
+    if (ownPay) { openOwnPayment(ownPay.dataset.ownPay); return; }
+    const cashItem = event.target.closest('[data-cash-item]');
+    if (cashItem) { openSheet('cash-detail', { id: cashItem.dataset.cashItem }); return; }
+    const cashPay = event.target.closest('[data-cash-pay]');
+    if (cashPay) { openSheet('cash-payment', { id: cashPay.dataset.cashPay }); return; }
+    const cashEdit = event.target.closest('[data-cash-edit]');
+    if (cashEdit) { openSheet('cash-form', { id: cashEdit.dataset.cashEdit }); return; }
+    const cashEditPay = event.target.closest('[data-cash-edit-pay]');
+    if (cashEditPay) { openSheet('cash-payment', { id: ui.sheet.id, paymentId: cashEditPay.dataset.cashEditPay }); return; }
+    const cashDeletePay = event.target.closest('[data-cash-delete-pay]');
+    if (cashDeletePay) { const id = ui.sheet.id, paymentId = cashDeletePay.dataset.cashDeletePay; confirmAction('Excluir devolução', 'O valor voltará ao saldo que falta devolver. Deseja excluir?', () => { const ok = commitCash(next => { const item = next.withdrawals.find(x => x.id === id); if (!item) throw new Error('Retirada não encontrada.'); item.payments = item.payments.filter(x => x.id !== paymentId); }, 'Devolução excluída.'); if (ok) openSheet('cash-detail', { id }); return ok; }, { danger: true, button: 'Excluir devolução' }); return; }
+    const cashDelete = event.target.closest('[data-cash-delete]');
+    if (cashDelete) { const id = cashDelete.dataset.cashDelete; confirmAction('Excluir retirada', 'A retirada e todo o histórico de devoluções serão excluídos. Deseja continuar?', () => commitCash(next => { next.withdrawals = next.withdrawals.filter(x => x.id !== id); }, 'Retirada excluída.'), { danger: true, button: 'Excluir retirada' }); return; }
+    const payEntry = event.target.closest('[data-pay-entry]');
+    if (payEntry) { const x = entries().find(x => x.installment.id === payEntry.dataset.payEntry); openPayment(payEntry.dataset.payEntry, F.pending(x.installment) === 0); return; }
+    const history = event.target.closest('[data-history]');
+    if (history) { openPayment(history.dataset.history, true); return; }
+    const paymentPerson = event.target.closest('[data-payment-person]');
+    if (paymentPerson) { ui.sheet.personKey = paymentPerson.dataset.paymentPerson; ui.sheet.stage = 'installment'; renderSheet(); return; }
+    const paymentEntry = event.target.closest('[data-payment-entry]');
+    if (paymentEntry) { ui.sheet.installmentId = paymentEntry.dataset.paymentEntry; ui.sheet.stage = 'amount'; renderSheet(); return; }
+    const editPayment = event.target.closest('[data-edit-payment]');
+    if (editPayment) { ui.sheet.editPaymentId = editPayment.dataset.editPayment; ui.sheet.stage = 'amount'; renderSheet(); return; }
+    const deletePayment = event.target.closest('[data-delete-payment]');
+    if (deletePayment) {
+      const installmentId = ui.sheet.installmentId, paymentId = deletePayment.dataset.deletePayment;
+      const x = entries().find(item => item.installment.id === installmentId);
+      const payment = x?.installment.payments.find(pay => pay.id === paymentId);
+      if (!payment) return;
+      confirmAction('Excluir recebimento', `Excluir ${F.money(payment.amountCents)} recebido em ${dateFull(payment.date)}? O saldo da parcela voltará a ficar pendente.`, () => {
+        const ok = commitThird(next => { const i = F.flat(next).find(item => item.installment.id === installmentId)?.installment; if (!i) throw new Error('Parcela não encontrada.'); i.payments = i.payments.filter(pay => pay.id !== paymentId); }, 'Recebimento excluído.');
+        if (ok) openPayment(installmentId, true);
+        return ok;
+      }, { danger: true, button: 'Excluir recebimento' });
+      return;
+    }
+    const context = event.target.closest('[data-context]');
+    if (context) { contextAction(context.dataset.context, ui.sheet.targetId); return; }
+    const sheetAction = event.target.closest('[data-sheet-action]');
+    if (sheetAction) {
+      const action = sheetAction.dataset.sheetAction;
+      if (action === 'close' || action === 'cancel-confirm') { closeOverlays(); return; }
+      if (action === 'confirm') { const callback = ui.confirm; ui.confirm = null; const result = callback?.(); if (result !== false && ui.sheet?.type === 'confirm') closeOverlays(); return; }
+      if (action.startsWith('export-')) { exportBackup(action.slice(7)); return; }
+      if (action === 'import') { $('backupFile').click(); return; }
+      if (action === 'payment-back-person') { ui.sheet.stage = 'person'; renderSheet(); $('paymentSearch')?.focus(); return; }
+      if (action === 'payment-history') { ui.sheet.stage = 'history'; ui.sheet.editPaymentId = null; renderSheet(); return; }
+      if (action === 'payment-add') { ui.sheet.stage = 'amount'; ui.sheet.editPaymentId = null; ui.sheet.showDate = false; renderSheet(); return; }
+      if (action === 'payment-date') { const amount = $('paymentAmount').value; ui.sheet.showDate = true; renderSheet(); $('paymentAmount').value = amount; $('paymentAmount').dispatchEvent(new Event('input', { bubbles: true })); $('paymentForm [name="date"]')?.focus(); return; }
+      if (action === 'purchase-back') { const form = $('purchaseStep2'); ui.sheet.draft = { ...ui.sheet.draft, purchaseDate: form.elements.purchaseDate.value, count: Number(form.elements.count.value), firstMonth: form.elements.firstMonth.value, expectedDate: form.elements.expectedDate.value }; ui.sheet.step = 1; renderSheet(); return; }
+      if (action === 'own-payment-reset') {
+        const { expenseId, index } = ui.sheet;
+        confirmAction('Zerar pagamento', 'O valor pago desta parcela voltará a R$ 0,00. Deseja continuar?', () => {
+          const ok = commitPersonal('expenses', (_cards, expenses) => { expenses.find(x => x.id === expenseId).parts[index].paid = 0; }, 'Pagamento corrigido.');
+          if (ok) openSheet('own-payment', { expenseId, index, stage: 'amount' });
+          return ok;
+        }, { danger: true, button: 'Zerar pagamento' });
+        return;
+      }
+    }
+    const action = event.target.closest('[data-action]');
+    if (!action) return;
+    const type = action.dataset.action;
+    if (type === 'back') back();
+    else if (type === 'settings') openSheet('settings');
+    else if (type === 'receive') openPayment();
+    else if (type === 'receive-person') openPayment(null, false, ui.detail.id);
+    else if (type === 'purchase') openPurchase();
+    else if (type === 'new-card') openSheet('card-form');
+    else if (type === 'new-own-card') openSheet('own-card-form');
+    else if (type === 'new-expense') openExpense(null, ui.detail?.type === 'ownCard' ? ui.detail.id : null);
+    else if (type === 'cash-new') { if (state.errors.cash) showToast('Restaure um backup válido antes de usar a caixinha.'); else openSheet('cash-form'); }
+    else if (type === 'all-receipts') openSheet('all-receipts');
+    else if (type === 'recent-payments') openSheet('recent-payments');
+    else if (type.endsWith('-menu')) showContext(type);
+  });
+  document.addEventListener('input', event => {
+    if (event.target.id === 'peopleSearch') { ui.peopleQuery = event.target.value; $('peopleResults').innerHTML = peopleRows(); $('peopleCount').textContent = `${people().filter(x => x.name.toLocaleLowerCase('pt-BR').includes(ui.peopleQuery.trim().toLocaleLowerCase('pt-BR'))).length} pessoa(s)`; }
+    if (event.target.id === 'paymentSearch' && ui.sheet?.type === 'payment') { ui.sheet.query = event.target.value; $('paymentPeople').innerHTML = paymentPersonRows(ui.sheet.query); }
+    if (event.target.id === 'paymentAmount' && ui.sheet?.type === 'payment') {
+      const x = entries().find(x => x.installment.id === ui.sheet.installmentId);
+      const old = x?.installment.payments.find(pay => pay.id === ui.sheet.editPaymentId);
+      let value; try { value = F.parseMoney(event.target.value); } catch { value = NaN; }
+      const max = x ? F.pending(x.installment) + (old?.amountCents || 0) : 0;
+      $('remaining').textContent = Number.isFinite(value) && value <= max ? F.money(max - value) : '—';
+    }
+    if (event.target.closest('#purchaseStep2')) updatePurchasePreview();
+  });
+  document.addEventListener('change', event => {
+    const form = event.target.closest('#purchaseStep2');
+    if (!form || ui.sheet?.type !== 'purchase-form') return;
+    const draft = ui.sheet.draft, card = cardById(draft.cardId);
+    if (event.target.name === 'purchaseDate' && F.validDate(event.target.value) && !ui.sheet.monthManual) form.elements.firstMonth.value = F.suggestMonth(card, event.target.value);
+    if ((event.target.name === 'purchaseDate' || event.target.name === 'firstMonth') && F.validMonth(form.elements.firstMonth.value) && !ui.sheet.expectedManual) form.elements.expectedDate.value = F.dayInMonth(form.elements.firstMonth.value, card.dueDay);
+    if (event.target.name === 'firstMonth') ui.sheet.monthManual = true;
+    if (event.target.name === 'expectedDate') ui.sheet.expectedManual = true;
+  });
+  document.addEventListener('submit', event => {
+    const form = event.target;
+    if (!['cardForm', 'purchaseStep1', 'purchaseStep2', 'paymentForm', 'ownCardForm', 'expenseForm', 'ownPaymentForm', 'cashForm', 'cashPaymentForm'].includes(form.id)) return;
+    event.preventDefault();
+    try {
+      if (form.id === 'cashForm') {
+        const purpose = form.elements.purpose.value.trim(), amountCents = F.parseMoney(form.elements.amount.value), date = form.elements.date.value, dueDate = form.elements.dueDate.value || null, id = ui.sheet.id;
+        if (!purpose || !F.validDate(date) || date > today() || (dueDate && (!F.validDate(dueDate) || dueDate < date))) throw new Error('Confira o motivo e as datas da retirada.');
+        const ok = commitCash(next => { const item = next.withdrawals.find(x => x.id === id); if (id && !item) throw new Error('Retirada não encontrada.'); if (item) { if (amountCents < cashPaid(item)) throw new Error('O valor retirado não pode ser menor que o já devolvido.'); Object.assign(item, { purpose, amountCents, date, dueDate }); } else next.withdrawals.push({ id: F.uuid(), purpose, amountCents, date, dueDate, payments: [] }); }, 'Retirada salva.');
+        if (ok) closeOverlays();
+      } else if (form.id === 'cashPaymentForm') {
+        const id = ui.sheet.id, paymentId = ui.sheet.paymentId, amountCents = F.parseMoney(form.elements.amount.value), date = form.elements.date.value;
+        if (!F.validDate(date) || date > today()) throw new Error('Confira a data da devolução.');
+        const ok = commitCash(next => { const item = next.withdrawals.find(x => x.id === id); if (!item) throw new Error('Retirada não encontrada.'); const old = item.payments.find(x => x.id === paymentId); if (paymentId && !old) throw new Error('Devolução não encontrada.'); if (cashPaid(item) - (old?.amountCents || 0) + amountCents > item.amountCents) throw new Error('A devolução ultrapassa o valor retirado.'); if (old) Object.assign(old, { amountCents, date }); else item.payments.push({ id: F.uuid(), amountCents, date }); }, 'Devolução salva.');
+        if (ok) openSheet('cash-detail', { id });
+      } else if (form.id === 'cardForm' || form.id === 'ownCardForm') {
+        const data = { name: form.elements.name.value.trim(), closingDay: Number(form.elements.closingDay.value), dueDay: Number(form.elements.dueDay.value) };
+        if (!data.name || ![data.closingDay, data.dueDay].every(x => Number.isInteger(x) && x >= 1 && x <= 31)) throw new Error('Informe o nome e os dias entre 1 e 31.');
+        const id = ui.sheet.id;
+        const ok = form.id === 'cardForm' ? commitThird(next => { if (id) Object.assign(next.cards.find(x => x.id === id), data); else next.cards.push({ id: F.uuid(), ...data }); }, 'Cartão salvo.') : commitPersonal('cards', cards => { if (id) Object.assign(cards.find(x => x.id === id), data); else cards.push({ id: F.uuid(), ...data }); }, 'Cartão pessoal salvo.');
+        if (ok) closeOverlays();
+      } else if (form.id === 'purchaseStep1') {
+        const person = form.elements.person.value.trim(), description = form.elements.description.value.trim(), cardId = form.elements.cardId.value, total = form.elements.total.value.trim();
+        F.parseMoney(total);
+        if (!person || !description || !cardById(cardId)) throw new Error('Confira pessoa, compra e cartão.');
+        const draft = ui.sheet.draft;
+        Object.assign(draft, { person, description, cardId, total });
+        if (!draft.firstMonth) draft.firstMonth = F.suggestMonth(cardById(cardId), draft.purchaseDate);
+        if (!draft.expectedDate) draft.expectedDate = F.dayInMonth(draft.firstMonth, cardById(cardId).dueDay);
+        ui.sheet.step = 2; renderSheet(); updatePurchasePreview();
+      } else if (form.id === 'purchaseStep2') {
+        const draft = ui.sheet.draft;
+        const data = { person: draft.person, description: draft.description, cardId: draft.cardId, purchaseDate: form.elements.purchaseDate.value, totalCents: F.parseMoney(draft.total), count: Number(form.elements.count.value), firstMonth: form.elements.firstMonth.value, expectedDate: form.elements.expectedDate.value };
+        if (!F.validDate(data.purchaseDate) || !F.validMonth(data.firstMonth) || !F.validDate(data.expectedDate)) throw new Error('Confira as datas e o mês da fatura.');
+        const id = ui.sheet.id;
+        const ok = commitThird(next => { const old = id ? next.purchases.find(x => x.id === id) : null; if (id && !old) throw new Error('Compra não encontrada.'); const item = F.makePurchase(data, old); if (old) next.purchases[next.purchases.findIndex(x => x.id === id)] = item; else next.purchases.push(item); }, 'Compra salva e parcelas distribuídas.');
+        if (ok) closeOverlays();
+      } else if (form.id === 'paymentForm') {
+        const installmentId = ui.sheet.installmentId, editPaymentId = ui.sheet.editPaymentId;
+        const amountCents = F.parseMoney(form.elements.amount.value), date = form.elements.date.value;
+        if (!F.validDate(date) || date > today()) throw new Error('A data do recebimento deve ser válida e não pode estar no futuro.');
+        const ok = commitThird(next => {
+          const i = F.flat(next).find(x => x.installment.id === installmentId)?.installment;
+          if (!i) throw new Error('Parcela não encontrada.');
+          const old = i.payments.find(pay => pay.id === editPaymentId);
+          if (editPaymentId && !old) throw new Error('Pagamento não encontrado.');
+          const others = F.received(i) - (old?.amountCents || 0);
+          if (others + amountCents > i.amountCents) throw new Error(`O valor ultrapassa o saldo permitido de ${F.money(i.amountCents - others)}.`);
+          if (old) Object.assign(old, { amountCents, date }); else i.payments.push({ id: F.uuid(), amountCents, date });
+        });
+        if (ok) { ui.sheet.stage = 'success'; renderSheet(); }
+      } else if (form.id === 'ownCardForm') {
+        const data = { name: form.elements.name.value.trim(), closingDay: Number(form.elements.closingDay.value), dueDay: Number(form.elements.dueDay.value) };
+        if (!data.name || ![data.closingDay, data.dueDay].every(x => Number.isInteger(x) && x >= 1 && x <= 31)) throw new Error('Informe o nome e os dias entre 1 e 31.');
+        const id = ui.sheet.id;
+        if (commitPersonal('cards', cards => { if (id) Object.assign(cards.find(x => x.id === id), data); else cards.push({ id: F.uuid(), ...data }); }, 'Cartão pessoal salvo.')) closeOverlays();
+      } else if (form.id === 'expenseForm') {
+        const description = form.elements.description.value.trim(), cardId = form.elements.cardId.value, total = F.parseMoney(form.elements.total.value, Number.MAX_SAFE_INTEGER), count = Number(form.elements.count.value), firstMonth = form.elements.firstMonth.value;
+        if (!description || !state.personalCards.some(x => x.id === cardId) || !F.validMonth(firstMonth)) throw new Error('Confira a despesa, cartão e mês.');
+        const values = F.split(total, count), id = ui.sheet.id;
+        const ok = commitPersonal('expenses', (_cards, expenses) => {
+          const old = id ? expenses.find(x => x.id === id) : null;
+          if (id && !old) throw new Error('Despesa não encontrada.');
+          if (old && old.parts.some(p => (p.paid || 0) > 0) && (old.total !== total || old.parts.length !== count || old.firstMonth !== firstMonth)) throw new Error('Esta despesa já tem pagamentos. Corrija os pagamentos antes de alterar valor, parcelas ou primeira fatura.');
+          const parts = values.map((value, index) => ({ month: F.shiftMonth(firstMonth, index), value, paid: old?.parts[index]?.paid || 0 }));
+          const item = { ...(old || {}), id: old?.id || F.uuid(), description, cardId, total, firstMonth, parts };
+          if (old) expenses[expenses.findIndex(x => x.id === id)] = item; else expenses.push(item);
+        }, 'Despesa salva.');
+        if (ok) closeOverlays();
+      } else if (form.id === 'ownPaymentForm') {
+        const amount = F.parseMoney(form.elements.amount.value, Number.MAX_SAFE_INTEGER), { expenseId, index } = ui.sheet;
+        const ok = commitPersonal('expenses', (_cards, expenses) => { const part = expenses.find(x => x.id === expenseId)?.parts[index]; if (!part) throw new Error('Parcela não encontrada.'); if (amount > part.value - (part.paid || 0)) throw new Error('O pagamento ultrapassa o saldo da parcela.'); part.paid = (part.paid || 0) + amount; });
+        if (ok) { ui.sheet.stage = 'success'; renderSheet(); }
+      }
+    } catch (error) { showToast(storageMessage(error)); }
+  });
+  $('fab').addEventListener('click', openMenu);
+  $('scrim').addEventListener('click', closeOverlays);
+  $('closeSheet').addEventListener('click', closeOverlays);
+  $('backupFile').addEventListener('change', event => { const file = event.target.files[0]; event.target.value = ''; importBackup(file); });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { closeOverlays(); return; }
+    if (event.key !== 'Tab' || !ui.sheet) return;
+    const focusable = [...$('appSheet').querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled])')].filter(node => node.getClientRects().length);
+    if (!focusable.length) return;
+    const first = focusable[0], last = focusable.at(-1);
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === $('appSheet'))) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  });
+  window.addEventListener('storage', event => { if (Object.values(F.KEYS).includes(event.key) || event.key === CASH_KEY || event.key === null) { closeOverlays(); readAll(); render(); } });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
+  readAll(); render();
+})();
+
+</script>
+</body>
+</html>
